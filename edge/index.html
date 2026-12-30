@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>双目人体姿态 · AMS</title>
+<style>
+*{box-sizing:border-box}body{background:#101418;color:#f3f6f7;margin:0;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1720px;margin:auto;padding:24px 3vw}header,.bar,footer,nav,.meta,.settings{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.bar,footer,.meta{justify-content:space-between}header{padding-bottom:22px}
+h1,h2,p{margin:0}h1{font-size:24px;font-weight:600}h2{font-size:16px}small,.muted,footer{color:#abb8c4;font-size:13px}
+.logo{display:inline-block;color:#54e2c0;font:700 15px monospace;letter-spacing:1.6px;margin-right:14px;border-right:1px solid #43515c;padding:4px 14px 4px 0;vertical-align:3px}
+button{font:inherit;font-size:14px;cursor:pointer;background:#232b32;border:1px solid #3b464f;border-radius:8px;color:inherit;padding:8px 15px}button:hover{background:#334048}button:disabled{opacity:.45;cursor:default}
+#go{color:#0e201c;background:#61dfbe;border-color:transparent;font-weight:600}#status{color:#61dfbe}
+.bar{padding:13px 0;border-top:1px solid #303a42}.bar span{margin-right:12px}
+.panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+article{border:1px solid #303b45;background:#1a2127;border-radius:12px;overflow:hidden}
+.meta{padding:14px 16px}article b{color:#68e6c6}article:nth-child(2) b{color:#8dbdff}
+canvas{display:block;width:100%;background:#090d11;aspect-ratio:16/9}article:fullscreen{display:flex;flex-direction:column;justify-content:center}article:fullscreen canvas{max-height:85vh;object-fit:contain}
+label{display:flex;align-items:center;gap:5px;cursor:pointer}input{accent-color:#61dfbe}input[type=range]{width:110px}
+.settings{margin:21px 0;gap:18px}.key{display:flex;gap:15px;font-size:13px;color:#ced9e2}.key i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+#hint{padding:14px 18px;border-left:3px solid #61dfbe;background:#1a2428;color:#e1e8ec}
+footer{margin-top:18px}output{min-width:35px}a{cursor:pointer}
+@media(max-width:900px){.panels{grid-template-columns:1fr}main{padding:16px}.meta{padding:10px}.bar{font-size:13px}.settings{gap:10px}}
+</style>
+<main>
+<header><h1><span class="logo">AMS</span>双目人体姿态</h1><nav><span id="status">正在连接</span><button id="save" disabled>保存对比图</button><button id="go">暂停</button></nav></header>
+<div class="bar"><div><span id="hz">识别速度 —</span><span id="gap">接收时差 —</span><span id="ms">双路处理 —</span></div><small>BM1688　/　YOLOv8s-Pose　/　2D 关键点</small></div>
+<div class="panels" id="panels"></div>
+<div class="settings">
+<label><input type="checkbox" id="skeleton" checked>骨架</label>
+<label><input type="checkbox" id="box" checked>人体框</label>
+<label><input type="checkbox" id="mirror">镜像</label>
+<label>关节点阈值 <input type="range" id="confidence" value="45" min="20" max="90" step="5"><output id="value">0.45</output></label>
+<div class="key"><span><i style="background:#4ff4c9"></i>人体左侧</span><span><i style="background:#ffbf51"></i>人体右侧</span></div>
+</div>
+<p id="hint" role="status">相机预热约需 3 秒。请站在两个镜头都能拍到的位置，正面朝向镜头。</p>
+<footer><span>1280 × 720　·　每人 17 个关键点　·　未做深度标定</span><span>接收时差来自盒子收帧时间。暂停或关闭页面 20 秒后释放相机。</span></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id), colors=['#f3fbff','#4ff4c9','#ffbf51'];
+const edges=[[0,1],[0,2],[1,3],[2,4],[5,6],[5,7],[7,9],[6,8],[8,10],[5,11],[6,12],[11,12],[11,13],[13,15],[12,14],[14,16]];
+for (let i=0;i<2;i++) {
+ el('panels').insertAdjacentHTML('beforeend','<article><div class="meta"><h2>相机 <b>'+('AB'[i])+'</b>　<small id="port'+i+'"></small></h2><nav><small id="fps'+i+'">等待画面</small><button>全屏</button></nav></div><canvas width="1280" height="720" id="c'+i+'"></canvas><div class="meta"><span id="count'+i+'">等待识别</span><small id="pt'+i+'"></small></div></article>');
+}
+document.querySelectorAll('article').forEach(a=>a.querySelector('button').onclick=()=>document.fullscreenElement?document.exitFullscreen():a.requestFullscreen());
+let current=null, live=true, version=0, last=0;
+function draw(){
+ const min=Number(el('confidence').value)/100;
+ el('value').textContent=min.toFixed(2);
+ if(!current)return;
+ const {frame,images}=current;
+ el('gap').textContent='接收时差 '+frame.delta.toFixed(1)+' ms';
+ el('hz').textContent='识别 '+(frame.hz||'—')+' 对/秒';
+ el('ms').textContent='双路处理 '+frame.ms+' ms';
+ const good=frame.views.map((v,i)=>{
+  const ctx=el('c'+i).getContext('2d'), flip=el('mirror').checked;
+  ctx.save();if(flip){ctx.translate(1280,0);ctx.scale(-1,1)}
+  ctx.drawImage(images[i],0,0);ctx.restore();
+  el('port'+i).textContent='USB '+v.port;
+  el('fps'+i).textContent='采集 '+v.fps.toFixed(1)+' FPS';
+  let best=0, bodies=0, whole=false;
+  const x=a=>flip?1280-a:a;
+  for(const p of v.persons){
+   const k=p.points, ok=j=>k[j][2]>=min&&k[j][0]>0&&k[j][1]>0&&k[j][0]<1280&&k[j][1]<720;
+   const n=k.filter((_,j)=>ok(j)).length;
+   best=Math.max(best,n);
+   const valid=edges.filter(([a,b])=>ok(a)&&ok(b));
+   if(valid.length>=3)bodies++;
+   if([5,6,11,12,13,14,15,16].every(ok))whole=true;
+   if(el('box').checked){
+    const [l,t,r,b]=p.box, left=Math.min(x(l),x(r));
+    ctx.strokeStyle=valid.length>=3?'#90dbff':'#e2e9f3';ctx.lineWidth=2;
+    ctx.setLineDash(valid.length>=3?[]:[7,6]);ctx.strokeRect(left,t,r-l,b-t);ctx.setLineDash([]);
+    ctx.fillStyle='#09141eda';ctx.fillRect(Math.min(left,1200),t,80,31);
+    ctx.fillStyle='white';ctx.font='bold 21px sans-serif';ctx.fillText(Math.round(p.score*100)+'%',Math.min(left,1200)+9,t+23);
+   }
+   if(el('skeleton').checked){
+    ctx.lineCap='round';
+    for(const [a,b] of valid){
+     ctx.beginPath();ctx.moveTo(x(k[a][0]),k[a][1]);ctx.lineTo(x(k[b][0]),k[b][1]);
+     ctx.lineWidth=9;ctx.strokeStyle='#091624b0';ctx.stroke();
+     ctx.lineWidth=5;ctx.strokeStyle=colors[a%2!==b%2&&a!==0?0:b%2?1:2];ctx.stroke();
+    }
+    k.forEach(([u,w],j)=>{if(!ok(j))return;ctx.beginPath();ctx.arc(x(u),w,6,0,Math.PI*2);ctx.fillStyle=colors[j===0?0:j%2?1:2];ctx.fill();ctx.strokeStyle='#0a1725';ctx.lineWidth=2;ctx.stroke()});
+   }
+  }
+  el('count'+i).textContent='人体框 '+v.persons.length+'　·　可见骨架 '+bodies;
+  el('pt'+i).textContent='单人最多 '+best+' / 17 点';
+  return whole;
+ });
+ el('hint').textContent=good.every(Boolean)?'两路均可见肩、髋、膝和踝。试着缓慢抬手或侧移，观察关键点是否跟随。':'请让同一个人站在两路画面中央，露出肩、髋、膝和脚踝。虚线框表示可连接的关节点较少。';
+}
+for(const id of ['skeleton','box','mirror','confidence'])el(id).oninput=draw;
+function loadImg(data){const img=new Image();img.src='data:image/jpeg;base64,'+data;return img.decode().then(()=>img)}
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function pump(){
+ while(true){
+  if(!live||document.hidden){await wait(200);continue}
+  const id=version;
+  try {
+   const r=await fetch('/frame',{cache:'no-store',headers:{'X-Pose':'1','X-Last':String(last)},signal:AbortSignal.timeout(4000)});
+   if(!r.ok)throw Error();
+   const {status,frame}=await r.json();
+   if(id!==version)continue;
+   if(!frame){el('status').textContent=status;continue}
+   if(frame.seq===last){el('status').textContent='等待新帧';await wait(120);continue}
+   const images=await Promise.all(frame.views.map(v=>loadImg(v.jpeg)));
+   if(id!==version)continue;
+   current={frame,images};last=frame.seq;el('status').textContent=status;el('save').disabled=false;draw();
+  } catch(e){if(id===version)el('status').textContent='连接中断，正在重试';await wait(1100)}
+ }
+}
+el('go').onclick=()=>{version++;live=!live;el('go').textContent=live?'暂停':'继续';el('status').textContent=live?'正在连接':'已暂停'};
+el('save').onclick=()=>{const c=document.createElement('canvas');c.width=2560;c.height=720;const ctx=c.getContext('2d');for(let i=0;i<2;i++)ctx.drawImage(el('c'+i),1280*i,0);const a=document.createElement('a');a.href=c.toDataURL('image/jpeg',.94);a.download='pose-'+last+'.jpg';a.click()};
+pump();
+</script>
+</html>

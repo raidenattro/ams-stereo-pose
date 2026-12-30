@@ -1,0 +1,158 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>双目测距实验室 · AMS</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#182e3b;background:#f2f5f7;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1390px,96%);margin:0 auto 36px}header,.line,.actions,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{padding:19px 0;justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:.5px}h2{font-size:16px}small,.muted,label{font-size:13px;color:#576b7c}
+.brand{font-weight:800;letter-spacing:2px;background:#133345;color:white;border-radius:7px;padding:6px 10px}
+#signal{color:#08675a;background:#dcf3ec;border-radius:22px;font-size:13px;padding:5px 12px;font-weight:600}#signal.warn{color:#954416;background:#ffeed4}
+.views{display:grid;grid-template-columns:1fr 1fr;gap:12px}figure{margin:0;border-radius:12px;background:#182e3b;position:relative;overflow:hidden}canvas{width:100%;display:block}
+figcaption{color:white;background:#112332cc;font-size:12px;position:absolute;top:10px;left:10px;padding:4px 9px;border-radius:5px}
+section{margin:13px 0;background:white;border-radius:12px;padding:16px 19px;border:1px solid #dbe4e9}
+.actions{justify-content:space-between}.actions strong{color:#066859}input,button,a{font:inherit;border:1px solid #c7d5dd;background:white;color:#234255;border-radius:7px;padding:8px 13px;text-decoration:none}
+input{width:123px;font-size:16px;padding:7px 9px}button,a{cursor:pointer;font-weight:600}button.primary{background:#066b61;color:white;border-color:#066b61}button:disabled{opacity:.48;cursor:default}
+button:enabled:hover,a:hover{filter:brightness(.94)}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap}
+td,th{padding:9px 10px;border-bottom:1px solid #e6edf0;font-size:13px}th{font-weight:500;color:#52687a;background:#f5f8fa}td:first-child,th:first-child{text-align:left}
+td:first-child{font-weight:600}td:nth-child(2){font-weight:bold}td{font-family:Consolas,"Microsoft YaHei",monospace;font-size:14px}
+i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px}
+summary{cursor:pointer;color:#34566b}details{margin-top:10px;font-size:13px;line-height:1.8;color:#546a78}
+#hint,#alert{color:#9e4b13}#alert:empty{display:none}progress{accent-color:#067468;height:9px;width:115px}svg{vertical-align:middle}#track{margin-top:10px;display:flex;gap:6px;flex-wrap:wrap}
+#track span{padding:2px 10px;border-radius:5px;background:#f2f5f7;color:#5a6c7c;font-size:12px}#track .ok{background:#d5f1e8;color:#096555}
+#history:empty:before{content:"完成首组采集后显示统计结果";display:block;color:#5b6d7b;padding:14px 0}
+section .actions{margin-bottom:11px}#guide{border-left:3px solid #13847a;padding-left:10px}#note{margin:8px 0}
+@media(max-width:760px){main{width:96%}section{padding:12px}h1{font-size:19px}figcaption{font-size:10px;top:4px;left:4px}header,.line,.actions{gap:7px}td:first-child,th:first-child{position:sticky;left:0;background:#fff}td,th{padding:8px 6px}}
+</style>
+<main>
+<header><div class="line"><span class="brand">AMS</span><h1>双目测距实验室</h1><small>1280 × 720</small></div><div class="line"><small id="sync"></small><span id="signal">正在连接</span></div></header>
+<div style="margin:0 0 10px"><button id="pause">暂停预览</button></div>
+<div class="views"><figure><canvas id="cam1" width="1280" height="720"></canvas><figcaption id="cap1">左镜头 B</figcaption></figure>
+<figure><canvas id="cam0" width="1280" height="720"></canvas><figcaption id="cap0">右镜头 A · 参考</figcaption></figure></div>
+<section>
+<div class="actions"><div><h2 id="pairs">等待标定板</h2><p id="hint"></p></div>
+<div class="line"><label for="tape">卷尺直距</label><input id="tape" type="number" step="any" min="100" max="20000" placeholder="未量留空"> mm
+<button id="mode">标准识别</button><button id="start" class="primary" disabled>采集 30 对</button><button id="stop" hidden>提前结束</button>
+<strong id="progress"></strong><progress id="bar" max="30" value="0"></progress></div></div>
+<p id="alert" role="alert"></p>
+<p class="muted" id="guide">站在支架后，量右镜头 A 前缘中心到印刷棋盘中心的直线距离。前缘近似光心，起点有未知偏差。板面朝向相机，量好后移开卷尺并保持静止。</p>
+<div id="track"></div></section>
+<section><div class="actions"><h2>同帧测量</h2><small>毫米 · A 相机坐标系，X 向右，Y 向下，Z 向前</small></div>
+<div class="scroll"><table><thead><tr><th>方案</th><th>直距</th><th>深度 Z</th><th>X</th><th>Y</th><th>格边</th><th>最远角点距 / 标称</th><th>尺寸偏差</th><th>视差 px</th><th>校正后垂差 px</th><th>极线 px</th><th>重投影 px</th><th>近期直距 / σ</th></tr></thead><tbody id="live"></tbody></table></div>
+<details><summary id="frozen">外参已固定</summary>
+<p id="stats"></p>
+<p id="method">原始标定使用 20 组中的 16 组拟合、4 组验证。仅改基线保留方向，背景校正用 SIFT 互检、MAGSAC 和非线性优化，两者均取 103.5 mm。三组共享原内参和相同角点。测量期间不拟合参数。</p>
+<p>公共角点至少 6 个，覆盖中心且有相邻点。对去畸变后的对应点三角化，再用无量纲的行列索引估计棋盘中心。已知 36 mm 只用于核验尺寸。格边为相邻角点间距中位数，尺寸偏差取跨度 ≥ 2 格的相对偏差中位数。</p>
+<p>视差为校正后 B 减 A 的水平中位数，极线为 B 中点线距离中位数，重投影为双图 RMS。曲线显示最近至多 30 对连续有效帧，σ 为样本标准差。接收时差无法代表曝光同步。</p></details></section>
+<section><div class="actions"><h2>测量记录</h2><nav><a href="/summary.csv">汇总 CSV</a><a href="/frames.csv">逐帧 CSV</a></nav></div>
+<div class="scroll" id="history"></div>
+<p class="muted" id="note">开始后预留 1 秒。各方案同时有效达到 30 对后结束，最多尝试 150 对或 45 秒。有效率按各方案有效数除以尝试数，漏检计入分母。识别不足时请单独检查标定板可见性。</p>
+<small id="batch"></small></section></main><script>
+const $=id=>document.getElementById(id),colors=['#3865ba','#bd7025','#008670','#9950ad']
+let names=['原始 · 107.4','仅改基线 · 103.5','背景校正 · 103.5']
+let last=0,hist='',pending=false,running=false
+const fmt=(x,n=1)=>Number.isFinite(x)?x.toFixed(n):'—'
+const cell=(i)=>'<i style="background:'+colors[i]+'"></i>'+names[i]
+const row=c=>'<tr>'+c.map(x=>'<td>'+x+'</td>').join('')+'</tr>'
+function graph(s,i){
+ let a=s.map(v=>v[i]),n=a.length
+ if(n<2)return '—'
+ const mean=a.reduce((x,y)=>x+y)/n,sd=Math.sqrt(a.reduce((v,x)=>v+(x-mean)**2,0)/(n-1))
+ const max=Math.max(1,...a.map(v=>Math.abs(v-mean)))
+ const pts=a.map((v,j)=>[j*76/(n-1),12-10*(v-mean)/max].join(',')).join(' ')
+ return '<svg width="80" height="24"><polyline points="'+pts+'" stroke="'+colors[i]+'" stroke-width="1.7" fill="none"/></svg> '+fmt(sd)
+}
+function draw(f,i){
+ const im=new Image()
+ im.onload=()=>{
+ if(last!==f.seq)return
+ const c=$('cam'+i).getContext('2d')
+ c.drawImage(im,0,0)
+ for(const [x,y] of f.xy[i]){
+ c.beginPath();c.arc(x,y,5,0,2*Math.PI);c.fillStyle='#48ffbc';c.fill();c.lineWidth=2;c.strokeStyle='#123144';c.stroke()
+ }
+ }
+ im.src='data:image/jpeg;base64,'+f.images[i]
+}
+function records(list){
+ const key=list.map(b=>b.id).join()
+ if(key===hist&&$('track').innerHTML)return
+ hist=key
+ $('track').innerHTML=[500,800,1000,1500,2000,2500,3000,4000,5000].map(d=>'<span class="'+(list.some(b=>b.paired>=30&&Math.abs(b.tape-d)<110)?'ok':'')+'">'+d/1000+' m</span>').join('')
+ $('history').innerHTML=list.length?'<table><thead><tr>'+['卷尺 mm','方案','有效 / 尝试','有效率','均距','中位数','平均偏差','平均绝对误差','相对误差','标准差','格边','尺寸绝对偏差','状态'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+
+ [...list].reverse().map(b=>b.results.map((r,i)=>row([fmt(b.tape,0),cell(i),r.n+' / '+b.total,fmt(r.rate)+'%',fmt(r.mean),fmt(r.median),fmt(r.bias),fmt(r.mae),fmt(r.rel)+'%',fmt(r.sd),fmt(r.edge,2),fmt(r.sizeErr)+'%',['标准 · ','增强 · ','远距 · '][+b.wide]+b.reason])).join('')).join('')+'</tbody></table>':''
+}
+function render(m){
+ const f=m.frame,b=m.running,g=m.info
+ if(g.names)names=g.names
+ $('mode').textContent=['标准 · 切换增强','增强 · 切换远距','远距 · 切回标准'][+m.wide]
+ $('mode').disabled=!!b
+ $('pause').disabled=!!b
+ $('mode').onclick=()=>act(['wide','small','normal'][+m.wide])
+ $('signal').textContent=m.error||'双路在线'
+ $('signal').className=m.error?'warn':''
+ $('sync').textContent=f?'接收时差 '+fmt(f.delta,2)+' ms':''
+ $('pairs').textContent=f?'公共角点 '+f.ids.length+' / 24':'等待画面'
+ $('hint').textContent=!f?'':f.ids.length<6?(m.wide?'增强模式下请让板子位于画面中央':'请检查板面、光照与距离'):!f.data.every(Boolean)?'角点覆盖或三角测量不足':''
+ $('live').innerHTML=names.map((name,i)=>{
+ const d=f?.data[i]||{}
+ return row([cell(i),fmt(d.dist),fmt(d.z),fmt(d.x),fmt(d.y),fmt(d.edge,2),fmt(d.span)+' / '+fmt(d.ref),fmt(d.scale)+'%',fmt(d.disparity,2),fmt(d.vertical,2),fmt(d.epi,2),fmt(d.rms,2),graph(f?.series||[],i)])
+ }).join('')
+ if(f?.images){
+ last=f.seq
+ for(let i=0;i<2;i++){
+ $('cap'+i).textContent=(i?'左 B · 3-1.2.2':'右 A · 参考 · 3-1.1')+'  /  '+f.counts[i]+' 点'
+ draw(f,i)
+ }
+ }else if(!f){
+ last=0
+ for(let i=0;i<2;i++)$('cam'+i).getContext('2d').clearRect(0,0,1280,720)
+ }
+ $('frozen').textContent='外参已固定 · '+g.test+' 对独立背景点，极线误差中位数 '+fmt(g.validation[0].med,2)+' → '+fmt(g.validation[2].med,2)+' px　查看方法'
+ $('stats').textContent='背景匹配 '+g.matches+' 对，训练内点 '+g.inliers+' 对。此项仅检验极线，实际距离以卷尺对照为准。'
+ if(running&&!b)$('tape').value=''
+ running=!!b
+ $('bar').value=b?b.n:m.history.at(-1)?.paired||0
+ $('progress').textContent=b?b.n+' / 30 · 尝试 '+b.total:m.history.length?'上批 '+m.history.at(-1).paired+' 对':''
+ $('tape').disabled=!!b
+ $('start').disabled=!!b||!f
+ $('stop').hidden=!b
+ $('batch').textContent='实验 '+m.experiment+'　·　已记录 '+m.history.length+' 批　·　仅保存角点和数值'
+ if(g.names){
+ $('method').textContent='V1 纸板和 V2 硬板各自保留独立求得的基线长度。两项 SIFT 校正共享同一批背景点和验证划分，仅优化旋转及平移方向。校正后垂差显示极线校正后的纵坐标差绝对值中位数。'
+ $('frozen').textContent='四套参数已锁定 · '+g.test+' 对独立背景点 · 查看同帧验证'
+ $('stats').textContent=g.names.map((n,i)=>n+' 极线中位 '+fmt(g.validation[i].med,2)+' px').join('　')
+ $('batch').textContent+='　·　V2 '+g.version
+ }
+ records(m.history)
+}
+async function api(path){
+ return (await fetch('/'+path,{method:'POST',headers:{'X-Range':1,'X-Last':last,'X-Tape':$('tape').value||0}})).json()
+}
+async function act(path){
+ pending=true
+ try{
+ const m=await api(path)
+ $('alert').textContent=m.message||''
+ if(!m.message)render(m)
+ }catch{$('alert').textContent='连接失败，请检查服务'}
+ finally{pending=false}
+}
+$('start').onclick=()=>{if($('tape').reportValidity())act('start')}
+$('stop').onclick=()=>act('stop')
+let paused=false
+function toggle(){
+ paused=!paused
+ $('pause').textContent=paused?'恢复预览':'暂停预览'
+ if(paused){
+ $('start').disabled=true;$('mode').disabled=true;$('signal').textContent='预览已暂停';$('sync').textContent=''
+ for(let i=0;i<2;i++)$('cam'+i).getContext('2d').clearRect(0,0,1280,720)
+ last=0
+ }
+}
+$('pause').onclick=toggle
+async function poll(){
+ try{if(!pending&&!paused){const m=await api('frame');if(!pending&&!paused)render(m)}}
+ catch{$('signal').textContent='本机服务已断开';$('start').disabled=true}
+ setTimeout(poll,115)
+}
+poll()
+</script></html>
