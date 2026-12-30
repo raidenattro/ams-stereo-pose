@@ -63,6 +63,10 @@ class TestCalibration(unittest.TestCase):
         self.assertEqual(round(metrics['cross_p95_px'],2),ORIG['p95'])
 
     def test_no_leakage(self):
+        # Parallel OpenCV reductions vary slightly even for identical inputs.
+        # Isolate the held-out data change while keeping the strict tolerance.
+        self.addCleanup(cv.setNumThreads, cv.getNumThreads())
+        cv.setNumThreads(1)
         data=list(synthetic())
         a=solve(data)
         self.assertEqual(len(a['cal']['train']),24)
