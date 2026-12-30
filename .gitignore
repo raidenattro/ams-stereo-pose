@@ -15,15 +15,7 @@ __pycache__/
 *.png
 *.mp4
 /edge/capture
-/desktop/range-data/
-/desktop/tmp/
-/desktop/output/*
-!/desktop/output/pdf/
-/desktop/output/pdf/*
-!/desktop/output/pdf/AMS-Charuco-A4.pdf
-/desktop/diagnostics/
-/desktop/calibration/*
-!/desktop/calibration/README.md
-/desktop/rig-v5*.json
 /data/
+/.ruff_cache/
+/.pytest_cache/
 /desktop/box.local.txt
